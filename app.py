@@ -1,18 +1,13 @@
-"""Zephyrlink Fibre dashboard: starter app for Workora Data Analytics, Task 5.
-
-Start it on your computer:
-    pip install -r requirements.txt
-    streamlit run app.py
-
-The data is made up for practice. The four KPI cards, the three filters and one chart are done.
-Your part is marked TODO below.
-"""
+"""Zephyrlink Fibre dashboard. Sarabjot Singh Kohli, Workora Data Analytics Task 5.
+Built from the task kit's starter app. The data is made up for practice."""
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
-DATA = Path(__file__).parent / 'data'
+HERE = Path(__file__).parent
+DATA = HERE / 'data' if (HERE / 'data').is_dir() else HERE
 st.set_page_config(page_title='Zephyrlink Fibre dashboard', layout='wide')
 
 
@@ -34,7 +29,7 @@ def load():
     plans = pd.read_csv(DATA / 'plans.csv')
     cities = pd.read_csv(DATA / 'cities.csv')
     customers = customers.merge(cities[['City', 'Region']], on='City', how='left')
-    bills = (bills.merge(customers[['CustomerID', 'City', 'Region', 'PaymentMethod', 'ChurnDate']],
+    bills = (bills.merge(customers[['CustomerID', 'City', 'Region', 'ContractType', 'ChurnDate']],
                          on='CustomerID', how='left')
                   .merge(plans[['PlanID', 'PlanCategory']], on='PlanID', how='left'))
     bills['LeftThisMonth'] = bills['ChurnDate'].dt.strftime('%Y-%m') == bills['BillMonth']
@@ -49,7 +44,7 @@ bills = load()
 months = sorted(bills['BillMonth'].unique().tolist())
 
 st.title('Zephyrlink Fibre: customers and revenue')
-st.caption('Made-up practice data · Workora Data Analytics, Task 5')
+st.caption('Sarabjot Singh Kohli · Workora Data Analytics Task 5 · Made-up practice data')
 
 # ---- filters -------------------------------------------------------------------------------
 f1, f2, f3 = st.columns([2, 1, 1])
@@ -75,18 +70,44 @@ ticket = revenue / len(view)
 k1, k2, k3, k4 = st.columns(4)
 k1.metric('Total revenue', f'₹{inr(revenue)}')
 k2.metric(f'Active users ({month_label(end)})', inr(active))
-k3.metric('Churn %', f'{churn:.1f}%')
-k4.metric('Avg ticket size', f'₹{ticket:,.0f}')
+k3.metric('Churn %', f'{churn:.2f}%')
+k4.metric('Avg ticket size', f'₹{ticket:,.2f}')
 st.caption('Churn % = customers who left in the selected months ÷ customers billed in them. '
            'Avg ticket size = revenue ÷ number of bills.')
 
 # ---- charts --------------------------------------------------------------------------------
-monthly = view.groupby('BillMonth', as_index=False)['AmountINR'].sum()
-monthly['Month'] = pd.to_datetime(monthly['BillMonth'] + '-01')
-st.subheader('Revenue by month (₹)')
-st.line_chart(monthly, x='Month', y='AmountINR')
+BLUE, ORANGE = '#0072B2', '#D55E00'   # blue = revenue, orange = churn
 
-# TODO 1: revenue by region, as a bar chart (hint: view.groupby('Region')['AmountINR'].sum())
-# TODO 2: churn % by plan category, as a bar chart (same formula as the Churn % card, per category)
-# TODO 3: one chart of your choice, for example the top 10 cities by revenue
-# TODO 4: put the charts side by side with st.columns, and give each a clear title
+
+def bar(data, x, y, title, colour, fmt, order='-y'):
+    base = alt.Chart(data).encode(
+        x=alt.X(f'{x}:N', sort=order, title=None, axis=alt.Axis(labelAngle=0 if len(data) < 7 else -45)),
+        y=alt.Y(f'{y}:Q', title=None),
+        tooltip=[alt.Tooltip(f'{x}:N'), alt.Tooltip(f'{y}:Q', format=fmt)])
+    return (base.mark_bar(color=colour)).properties(title=title, height=300)
+
+
+def churn_by(column):
+    billed = view.groupby(column)['CustomerID'].nunique()
+    left = view[view['LeftThisMonth']].groupby(column)['CustomerID'].nunique()
+    return (left.reindex(billed.index, fill_value=0) / billed * 100).rename('Churn').reset_index()
+
+
+monthly = view.groupby('BillMonth', as_index=False)['AmountINR'].sum()
+monthly['Month'] = monthly['BillMonth'].map(month_label)
+monthly['Lakh'] = monthly['AmountINR'] / 1e5
+st.altair_chart(bar(monthly, 'Month', 'Lakh', 'Revenue by month (₹ lakh)', BLUE, '.2f', order=None),
+                width='stretch')
+
+region = view.groupby('Region', as_index=False)['AmountINR'].sum()
+region['Lakh'] = region['AmountINR'] / 1e5
+left_col, right_col = st.columns(2)
+left_col.altair_chart(bar(region, 'Region', 'Lakh', 'Revenue by region (₹ lakh)', BLUE, '.2f'),
+                      width='stretch')
+right_col.altair_chart(bar(churn_by('PlanCategory'), 'PlanCategory', 'Churn', 'Churn % by plan category',
+                           ORANGE, '.1f', order=['Basic', 'Standard', 'Premium', 'Ultra']),
+                       width='stretch')
+st.altair_chart(bar(churn_by('ContractType'), 'ContractType', 'Churn', 'Churn % by contract type', ORANGE, '.1f'),
+                width='stretch')
+st.caption('Revenue is the amount billed, not cash received. Active users includes customers who left '
+           'during the last month. Churn over a longer date range is naturally higher.')
